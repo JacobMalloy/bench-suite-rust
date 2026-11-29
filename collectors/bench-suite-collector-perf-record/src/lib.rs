@@ -74,6 +74,39 @@ static SYMOFF_REGEX: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"^(?P<sym>.*)\+0x(?P<off>[0-9a-f]+)$").expect("SYMOFF_REGEX is a fixed pattern")
 });
 
+/// Splits a trailing BRANCH STACK off a sample line, for runs that set
+/// `perf_record_branch` (`--branch-filter`, which adds `brstacksym` to the
+/// dumped fields). `perf script` appends the stack to the END of the sample
+/// line, after the `(<dso>)` that `SAMPLE_LINE_REGEX` anchors on, so such a
+/// line does not match that pattern at all and is a hard parse error without
+/// this.
+///
+/// Deliberately a SEPARATE pass rather than an extra optional group on
+/// `SAMPLE_LINE_REGEX`: splitting first and then running that pattern
+/// UNCHANGED on the head means every run recorded without branch sampling
+/// parses byte-for-byte as it always did, so adding this costs no
+/// re-collection of the existing stores.
+///
+/// `head` is greedy to the LAST `)` on the line, and each stack entry is
+/// `<from>/<to>/<flags...>` -- at least two slashes, and NO parentheses. The
+/// paren exclusion is what keeps this from mis-anchoring: a plain line ending
+/// in `(<dso>)` leaves `head` covering the whole line and no tail to match, so
+/// it falls through to the ordinary parse. The cost of that conservatism is
+/// that a C++ branch symbol containing parentheses -- `foo(int)+0x10` -- fails
+/// LOUDLY here instead of being mis-parsed, which is the same trade the rest
+/// of this file makes.
+static BRSTACK_TAIL_REGEX: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(
+        r"(?x)
+        ^
+        (?P<head>.*\))
+        (?P<tail>(?:\s+[^\s()]+/[^\s()]+/[^\s()]*)+)
+        \s*$
+        ",
+    )
+    .expect("BRSTACK_TAIL_REGEX is a fixed pattern")
+});
+
 /// Written once by `PerfRecord.__enter__` (`utils/setup.py`) as
 /// `time.time()` and `time.monotonic()` read back to back. Every sample's
 /// `time` column is on the same clock as `time.monotonic()` (both are
@@ -112,6 +145,14 @@ struct ParsedSamples {
     time: Vec<f64>,
     event: Vec<String>,
     ip: Vec<u64>,
+    // The `--branch-filter` field, present only when the run set
+    // `perf_record_branch`. Kept as the raw string perf renders -- a
+    // space-separated chain of `<from>/<to>/<mispred>/<predicted>/<in_tx>/
+    // <abort>/<cycles>/<type>` entries, most recent branch first -- and left
+    // for the consumer to split, exactly as `data_src` is. Null throughout on
+    // every run without branch sampling, so those runs and these concat into
+    // one table.
+    brstacksym: Vec<Option<String>>,
     // The `-d` fields, present only when the run's `PerfRecord` had
     // `data=True`. Null throughout otherwise, rather than absent columns, so
     // that runs with and without them concat into one table. `data_src` is
@@ -160,11 +201,39 @@ where
 /// understanding of perf's layout (see `SAMPLE_LINE_REGEX`) no longer
 /// matches what actually got written, and everything downstream of that
 /// point cannot be trusted either.
-fn parse_symbols_txt(content: &str) -> anyhow::Result<ParsedSamples> {
+/// Would this line parse as a sample, under the run's branch setting?
+fn is_sample_line(line: &str, branch: bool) -> bool {
+    let head = if branch {
+        BRSTACK_TAIL_REGEX.captures(line).map_or(line, |c| {
+            c.name("head").expect("head is not optional").as_str()
+        })
+    } else {
+        line
+    };
+    SAMPLE_LINE_REGEX.is_match(head)
+}
+
+fn parse_symbols_txt(content: &str, branch: bool) -> anyhow::Result<ParsedSamples> {
     let mut out = ParsedSamples::default();
 
     let mut lines = content.lines().peekable();
     while let Some(line) = lines.next() {
+        // In branch mode the stack trails the `(<dso>)` the sample pattern
+        // anchors on, so split it off first and match the head. `branch` comes
+        // from the run's own `perf_record_branch`, not from guessing at the
+        // line: a run without it takes the identical path it always took.
+        let (line, brstack) = if branch {
+            match BRSTACK_TAIL_REGEX.captures(line) {
+                Some(c) => (
+                    c.name("head").expect("head is not optional").as_str(),
+                    Some(c["tail"].trim().to_string()),
+                ),
+                None => (line, None),
+            }
+        } else {
+            (line, None)
+        };
+
         let Some(caps) = SAMPLE_LINE_REGEX.captures(line) else {
             return Err(anyhow!(
                 "perf_record_symbols.txt: line is neither a sample nor a continuation \
@@ -192,14 +261,18 @@ fn parse_symbols_txt(content: &str) -> anyhow::Result<ParsedSamples> {
         );
         out.data_src
             .push(caps.name("data_src").map(|m| m.as_str().to_string()));
+        out.brstacksym.push(brstack);
 
         // The srcline continuation, if there is one, has to be consumed here
         // regardless of whether this ip's resolution is cached below already
         // - otherwise it would be mistaken for an orphan continuation or for
         // the next sample when this loop comes back around.
+        // The same split has to be applied to the lookahead, or in branch
+        // mode every sample line would read as a non-match and be eaten as
+        // the previous sample's srcline.
         let srcline = lines
             .peek()
-            .filter(|next| !SAMPLE_LINE_REGEX.is_match(next))
+            .filter(|next| !is_sample_line(next, branch))
             .map(|s| s.trim().to_string());
         if srcline.is_some() {
             let _ = lines.next();
@@ -246,6 +319,7 @@ fn samples_lazyframe(
         "ip" => &samples.ip,
         "addr" => &samples.addr,
         "data_src" => &samples.data_src,
+        "brstacksym" => &samples.brstacksym,
     ]
     .context("Failed to create perf_record_samples DataFrame")?;
 
@@ -277,7 +351,7 @@ impl BenchSuiteCollectPerfRecord {
 impl BenchSuiteCollect for BenchSuiteCollectPerfRecord {
     fn process_file(
         &mut self,
-        _: &bench_suite_types::BenchSuiteRun,
+        run: &bench_suite_types::BenchSuiteRun,
         file: &mut dyn FileInfoInterface,
     ) -> anyhow::Result<()> {
         match file.name() {
@@ -285,7 +359,8 @@ impl BenchSuiteCollect for BenchSuiteCollectPerfRecord {
                 if self.samples.is_some() {
                     return Err(anyhow!("Duplicate perf_record_symbols.txt files"));
                 }
-                self.samples = Some(parse_symbols_txt(file.content_string()?)?);
+                let branch = run.perf_record_branch.is_some();
+                self.samples = Some(parse_symbols_txt(file.content_string()?, branch)?);
             }
             "perf_record_clock_offset.json" => {
                 if self.offset.is_some() {
@@ -353,7 +428,11 @@ mod tests {
     use super::*;
 
     fn samples(content: &str) -> ParsedSamples {
-        parse_symbols_txt(content).unwrap()
+        parse_symbols_txt(content, false).unwrap()
+    }
+
+    fn branch_samples(content: &str) -> ParsedSamples {
+        parse_symbols_txt(content, true).unwrap()
     }
 
     #[test]
@@ -466,7 +545,7 @@ mod tests {
 
     #[test]
     fn an_orphan_continuation_line_fails_the_whole_file() {
-        assert!(parse_symbols_txt("  bitops.h:207\n").is_err());
+        assert!(parse_symbols_txt("  bitops.h:207\n", false).is_err());
     }
 
     #[test]
@@ -538,5 +617,73 @@ mod tests {
         assert_eq!(df.cpu, vec![None]);
         // The row is still here: an unattributed sample is a real sample.
         assert_eq!(df.ip.len(), 1);
+    }
+
+    // ----------------------------------------------------------------- branch
+    // `perf script` with `--branch-filter` appends the stack to the end of the
+    // sample line. These cases are written from perf's documented layout, NOT
+    // from a captured run -- no run in either store has ever set
+    // `perf_record_branch`, so the exact spacing still wants checking against
+    // one real file before the column is trusted.
+
+    const BR_LINE: &str = "java 2159/2171 [002] 8661.952137: 1 br_misp_retired.all_branches:pp: \
+7f3a2c0b1240 Interpreter+0x1240 (/tmp/perf-2159.map) \
+Interpreter+0x1240/Interpreter+0x11f0/M/-/-/4/COND \
+ZBarrierSetRuntime+0x30/Interpreter+0x1240/P/-/-/7/CALL";
+
+    #[test]
+    fn branch_mode_splits_the_stack_off_and_keeps_the_sample_intact() {
+        let s = branch_samples(&format!("{BR_LINE}\n"));
+        assert_eq!(s.ip.len(), 1);
+        assert_eq!(s.comm[0], "java");
+        assert_eq!(s.pid[0], Some(2159));
+        assert_eq!(s.ip[0], 0x7f3a_2c0b_1240);
+        let info = &s.symbols[&0x7f3a_2c0b_1240];
+        assert_eq!(info.symbol.as_deref(), Some("Interpreter"));
+        assert_eq!(info.symbol_offset, Some(0x1240));
+        assert_eq!(info.dso, "/tmp/perf-2159.map");
+        let br = s.brstacksym[0].as_deref().expect("stack was captured");
+        assert!(br.starts_with("Interpreter+0x1240/Interpreter+0x11f0/M/"));
+        assert!(br.ends_with("/CALL"));
+    }
+
+    #[test]
+    fn branch_mode_leaves_a_line_without_a_stack_alone() {
+        // Same pattern, no trailing stack: the tail must not match, so the
+        // ordinary parse runs and brstacksym is null.
+        let line = "java 2159/2171 [002] 8661.952137: 1 cycles:pp: \
+7f3a2c0b1240 Interpreter+0x1240 (/tmp/perf-2159.map)\n";
+        let s = branch_samples(line);
+        assert_eq!(s.ip.len(), 1);
+        assert_eq!(s.brstacksym[0], None);
+        assert_eq!(s.symbols[&0x7f3a_2c0b_1240].dso, "/tmp/perf-2159.map");
+    }
+
+    #[test]
+    fn a_plain_run_is_parsed_identically_with_the_flag_off() {
+        // The backward-compatibility guarantee: the flag off takes the old
+        // path, and a dso path full of slashes is never mistaken for a stack.
+        let line = "java 2159/2171 [002] 8661.952137: 1 cycles:pp: \
+7f3a2c0b1240 _ZN7ZBarrier4markEv+0x10 (/usr/lib/jvm/lib/server/libjvm.so)\n";
+        let off = samples(line);
+        let on = branch_samples(line);
+        assert_eq!(off.ip, on.ip);
+        assert_eq!(off.brstacksym, on.brstacksym);
+        assert_eq!(off.brstacksym[0], None);
+        assert_eq!(
+            off.symbols[&0x7f3a_2c0b_1240].dso,
+            "/usr/lib/jvm/lib/server/libjvm.so"
+        );
+    }
+
+    #[test]
+    fn a_stack_entry_with_parentheses_fails_loudly_rather_than_mis_parsing() {
+        // A C++ branch symbol with an argument list is outside what the tail
+        // pattern allows, on purpose -- the head would otherwise run past the
+        // dso. It must error, not silently shift the columns.
+        let line = "java 2159/2171 [002] 8661.952137: 1 br_misp_retired.all_branches:pp: \
+7f3a2c0b1240 Interpreter+0x1240 (/tmp/perf-2159.map) \
+ZBarrier::mark(oopDesc**)+0x10/Interpreter+0x11f0/M/-/-/4/COND\n";
+        assert!(parse_symbols_txt(line, true).is_err());
     }
 }
