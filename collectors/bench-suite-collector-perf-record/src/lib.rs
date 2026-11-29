@@ -178,7 +178,8 @@ fn parse_symbols_txt(content: &str) -> anyhow::Result<ParsedSamples> {
         out.pid.push(parse_task_id(&caps["pid"], "pid")?);
         out.tid.push(parse_task_id(&caps["tid"], "tid")?);
         out.cpu.push(parse_task_id(&caps["cpu"], "cpu")?);
-        out.time.push(caps["time"].parse().context("Failed to parse time")?);
+        out.time
+            .push(caps["time"].parse().context("Failed to parse time")?);
         out.event.push(caps["event"].to_string());
         out.ip.push(ip);
         // Both come from one optional group, so they are either both there or
@@ -231,7 +232,10 @@ fn parse_symbols_txt(content: &str) -> anyhow::Result<ParsedSamples> {
 /// `wall_time` wherever an offset was captured. A run with no offset file
 /// (`clockid` explicitly disabled on `PerfRecord`) still gets every other
 /// column; `wall_time` is just null throughout.
-fn samples_lazyframe(samples: &ParsedSamples, offset: Option<&ClockOffset>) -> anyhow::Result<LazyFrame> {
+fn samples_lazyframe(
+    samples: &ParsedSamples,
+    offset: Option<&ClockOffset>,
+) -> anyhow::Result<LazyFrame> {
     let samples_df = df![
         "comm" => &samples.comm,
         "pid" => &samples.pid,
@@ -246,12 +250,15 @@ fn samples_lazyframe(samples: &ParsedSamples, offset: Option<&ClockOffset>) -> a
     .context("Failed to create perf_record_samples DataFrame")?;
 
     let wall_time_expr = match offset {
-        Some(o) => ((col("time") - lit(o.monotonic_seconds) + lit(o.realtime_epoch)) * lit(1_000_000.0))
-            .cast(DataType::Int64)
-            .cast(DataType::Datetime(TimeUnit::Microseconds, None)),
+        Some(o) => ((col("time") - lit(o.monotonic_seconds) + lit(o.realtime_epoch))
+            * lit(1_000_000.0))
+        .cast(DataType::Int64)
+        .cast(DataType::Datetime(TimeUnit::Microseconds, None)),
         None => lit(NULL).cast(DataType::Datetime(TimeUnit::Microseconds, None)),
     };
-    Ok(samples_df.lazy().with_column(wall_time_expr.alias("wall_time")))
+    Ok(samples_df
+        .lazy()
+        .with_column(wall_time_expr.alias("wall_time")))
 }
 
 #[derive(Default)]
@@ -331,7 +338,10 @@ impl BenchSuiteCollect for BenchSuiteCollectPerfRecord {
                 "srcline" => srclines,
             ]
             .context("Failed to create perf_record_symbols DataFrame")?;
-            rv.push((Intern::from_static("perf_record_symbols"), symbols_df.lazy()));
+            rv.push((
+                Intern::from_static("perf_record_symbols"),
+                symbols_df.lazy(),
+            ));
         }
 
         Ok(rv)
@@ -386,7 +396,10 @@ mod tests {
              5080022 |OP LOAD|LVL N/A|SNP N/A|TLB N/A|LCK N/A|BLK  N/A \
              ffffffff8d3b0a9d poll_idle+0x8d (/usr/lib/debug/boot/vmlinux-6.1.27)\n",
         );
-        assert_eq!(df.event, vec!["cpu/event=0xd0,umask=0x81,period=2000003/ppp"]);
+        assert_eq!(
+            df.event,
+            vec!["cpu/event=0xd0,umask=0x81,period=2000003/ppp"]
+        );
         assert_eq!(df.ip, vec![0xffff_ffff_8d3b_0a9d]);
         // The point of -d: the address the access TOUCHED, which is what
         // separates (say) a ZGC heap object header from a CHeapBitMap livemap
@@ -459,7 +472,10 @@ mod tests {
     #[test]
     fn wall_time_is_null_without_an_offset_file() {
         let samples = samples("0/0 [000] 1.0: cycles:ppp:  aa foo+0x1 (/lib/x.so)\n");
-        let df = samples_lazyframe(&samples, None).unwrap().collect().unwrap();
+        let df = samples_lazyframe(&samples, None)
+            .unwrap()
+            .collect()
+            .unwrap();
         assert_eq!(df.column("wall_time").unwrap().null_count(), 1);
     }
 
@@ -470,10 +486,20 @@ mod tests {
             realtime_epoch: 1_700_000_000.0,
             monotonic_seconds: 90.0,
         });
-        let df = samples_lazyframe(&samples, offset.as_ref()).unwrap().collect().unwrap();
+        let df = samples_lazyframe(&samples, offset.as_ref())
+            .unwrap()
+            .collect()
+            .unwrap();
         // sample was 10s after the offset capture on the monotonic clock, so
         // wall clock should be 10s after realtime_epoch.
-        let wall = df.column("wall_time").unwrap().datetime().unwrap().phys.get(0).unwrap();
+        let wall = df
+            .column("wall_time")
+            .unwrap()
+            .datetime()
+            .unwrap()
+            .phys
+            .get(0)
+            .unwrap();
         assert_eq!(wall, 1_700_000_010_000_000);
     }
 
@@ -513,6 +539,4 @@ mod tests {
         // The row is still here: an unattributed sample is a real sample.
         assert_eq!(df.ip.len(), 1);
     }
-
 }
-
