@@ -230,8 +230,8 @@ impl BenchSuiteCollect for BenchSuiteCollectDacapoIteration {
         file: &mut dyn bench_suite_collect_results::FileInfoInterface,
     ) -> anyhow::Result<()> {
         let name = file.name();
-        if name != "jvm0.stdout"
-            && name != "jvm0.txt" // LEGACY: remove once all tests use split files
+        if name != "jvm0.stdout" && name != "jvm0.txt"
+        // LEGACY: remove once all tests use split files
         {
             return Ok(());
         }

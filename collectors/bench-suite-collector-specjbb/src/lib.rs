@@ -15,8 +15,10 @@ use string_intern::Intern;
 // jbb2015.result.metric.critical-jOPS = 24958
 // jbb2015.result.SLA-10000-jOPS = 20600
 static METRIC_REGEX: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"jbb2015\.result\.(metric\.max-jOPS|metric\.critical-jOPS|SLA-\d+-jOPS)\s*=\s*(\d+)")
-        .unwrap()
+    Regex::new(
+        r"jbb2015\.result\.(metric\.max-jOPS|metric\.critical-jOPS|SLA-\d+-jOPS)\s*=\s*(\d+)",
+    )
+    .unwrap()
 });
 
 // Matches Controller.log lines like:
@@ -36,7 +38,9 @@ fn tz_offset(abbr: &str) -> anyhow::Result<&'static str> {
     match abbr {
         "EDT" => Ok("-0400"),
         "EST" => Ok("-0500"),
-        other => Err(anyhow::anyhow!("Unsupported specjbb Controller.log timezone abbreviation: {other}")),
+        other => Err(anyhow::anyhow!(
+            "Unsupported specjbb Controller.log timezone abbreviation: {other}"
+        )),
     }
 }
 
@@ -447,7 +451,15 @@ jOPS;min;median;90-th percentile;95-th percentile;99-th percentile;max\n\
         assert_eq!(df.height(), 3);
         assert_eq!(
             df.get_column_names(),
-            ["jops", "rt_min_us", "rt_median_us", "rt_p90_us", "rt_p95_us", "rt_p99_us", "rt_max_us"],
+            [
+                "jops",
+                "rt_min_us",
+                "rt_median_us",
+                "rt_p90_us",
+                "rt_p95_us",
+                "rt_p99_us",
+                "rt_max_us"
+            ],
         );
 
         let jops = df.column("jops").unwrap().f64().unwrap();
@@ -498,7 +510,9 @@ jOPS;min;median;90-th percentile;95-th percentile;99-th percentile;max\n\
     #[test]
     fn profile_regex_matches_normal_and_finished_lines() {
         let normal = "<Thu Jul 16 22:05:38 EDT 2026> org.spec.jbb.controller: PROFILE: settling, (rIR:aIR:PR = 2880:0:0) (tPR = 0) [IR is under limit] [PR is under limit] ";
-        let cap = PROFILE_LINE_REGEX.captures(normal).expect("normal line should match");
+        let cap = PROFILE_LINE_REGEX
+            .captures(normal)
+            .expect("normal line should match");
         assert_eq!(&cap[5], "EDT");
         assert_eq!(&cap[7], "PROFILE");
         assert_eq!(&cap[8], "2880");
@@ -507,7 +521,9 @@ jOPS;min;median;90-th percentile;95-th percentile;99-th percentile;max\n\
         assert_eq!(&cap[11], "0");
 
         let finished = "<Thu Jul 16 20:21:25 EDT 2026> org.spec.jbb.controller: WARMUP: IR = 0 finished, settle status = [OK] (rIR:aIR:PR = 0:0:0) (tPR = 0) ";
-        let cap = PROFILE_LINE_REGEX.captures(finished).expect("finished line should match");
+        let cap = PROFILE_LINE_REGEX
+            .captures(finished)
+            .expect("finished line should match");
         assert_eq!(&cap[7], "WARMUP");
         assert_eq!(&cap[11], "0");
     }

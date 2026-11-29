@@ -144,12 +144,7 @@ mod tests {
     }
 
     fn phases(df: &DataFrame) -> Vec<Option<&str>> {
-        df.column("phase")
-            .unwrap()
-            .str()
-            .unwrap()
-            .iter()
-            .collect()
+        df.column("phase").unwrap().str().unwrap().iter().collect()
     }
 
     #[test]

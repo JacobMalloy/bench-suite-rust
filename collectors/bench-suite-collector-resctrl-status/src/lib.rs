@@ -120,10 +120,7 @@ fn parse(content: &str) -> anyhow::Result<Option<DataFrame>> {
     let mut rows = Rows::default();
 
     for record in records(content) {
-        let Some((name, rest)) = record
-            .strip_prefix('[')
-            .and_then(|r| r.split_once(']'))
-        else {
+        let Some((name, rest)) = record.strip_prefix('[').and_then(|r| r.split_once(']')) else {
             return Err(anyhow::anyhow!(
                 "unterminated group name in {FILE_NAME}: {record:?}"
             ));
@@ -182,14 +179,17 @@ fn parse(content: &str) -> anyhow::Result<Option<DataFrame>> {
     }
 
     let height = rows.group.len();
-    let df = DataFrame::new(height, vec![
-        Column::new(PlSmallStr::from_static("group"), rows.group),
-        Column::new(PlSmallStr::from_static("resource"), rows.resource),
-        Column::new(PlSmallStr::from_static("domain"), rows.domain),
-        Column::new(PlSmallStr::from_static("value"), rows.value),
-        Column::new(PlSmallStr::from_static("cpus_list"), rows.cpus_list),
-        Column::new(PlSmallStr::from_static("n_tasks"), rows.n_tasks),
-    ])?;
+    let df = DataFrame::new(
+        height,
+        vec![
+            Column::new(PlSmallStr::from_static("group"), rows.group),
+            Column::new(PlSmallStr::from_static("resource"), rows.resource),
+            Column::new(PlSmallStr::from_static("domain"), rows.domain),
+            Column::new(PlSmallStr::from_static("value"), rows.value),
+            Column::new(PlSmallStr::from_static("cpus_list"), rows.cpus_list),
+            Column::new(PlSmallStr::from_static("n_tasks"), rows.n_tasks),
+        ],
+    )?;
     Ok(Some(df))
 }
 
@@ -216,11 +216,9 @@ impl BenchSuiteCollect for BenchSuiteCollectResctrlStatus {
         self: Box<Self>,
         _: &bench_suite_types::BenchSuiteRun,
     ) -> anyhow::Result<Vec<(Intern, LazyFrame)>> {
-        Ok(self
-            .frame
-            .map_or_else(Vec::new, |df| {
-                vec![(Intern::from_static("resctrl_status"), df.lazy())]
-            }))
+        Ok(self.frame.map_or_else(Vec::new, |df| {
+            vec![(Intern::from_static("resctrl_status"), df.lazy())]
+        }))
     }
 }
 
@@ -260,7 +258,12 @@ mod tests {
         let df = collect("[COS1] schemata: L3:0=fffff;1=fffff; cpus_list: 0-5; tasks: 4\n");
         assert_eq!(df.height(), 2);
         assert_eq!(
-            df.column("domain").unwrap().u32().unwrap().into_no_null_iter().collect::<Vec<_>>(),
+            df.column("domain")
+                .unwrap()
+                .u32()
+                .unwrap()
+                .into_no_null_iter()
+                .collect::<Vec<_>>(),
             vec![0, 1]
         );
         // cpus_list and n_tasks are group-level and repeat down the rows.
@@ -311,9 +314,7 @@ mod tests {
     /// that the JVM moved workers into that phase group.
     #[test]
     fn monitoring_group_keeps_its_row() {
-        let df = collect(
-            "[COS1/mon_groups/ymark] schemata: -; cpus_list: -; tasks: 8\n",
-        );
+        let df = collect("[COS1/mon_groups/ymark] schemata: -; cpus_list: -; tasks: 8\n");
         assert_eq!(df.height(), 1);
         assert_eq!(
             strs(&df, "group"),
@@ -338,9 +339,11 @@ mod tests {
     /// run proceed. No rows, no error -- the status collector flags the run.
     #[test]
     fn failure_message_yields_no_table() {
-        assert!(parse("resctrl setup failed: COS1 already exists\n")
-            .unwrap()
-            .is_none());
+        assert!(
+            parse("resctrl setup failed: COS1 already exists\n")
+                .unwrap()
+                .is_none()
+        );
         assert!(parse("").unwrap().is_none());
     }
 
@@ -351,14 +354,20 @@ mod tests {
         text.push_str("[COS2] schemata: L3:0=7ff; cpus_list: -; tasks: 40\n");
         for g in ["ymark", "ysel", "yreloc", "omark", "osel", "oreloc"] {
             use std::fmt::Write as _;
-            writeln!(text, "[COS1/mon_groups/{g}] schemata: -; cpus_list: -; tasks: 8")
-                .unwrap();
+            writeln!(
+                text,
+                "[COS1/mon_groups/{g}] schemata: -; cpus_list: -; tasks: 8"
+            )
+            .unwrap();
         }
         let df = collect(&text);
         assert_eq!(df.height(), 9);
         let groups = strs(&df, "group");
         assert_eq!(
-            groups.iter().filter(|g| g.as_deref().is_some_and(|g| g.contains("mon_groups"))).count(),
+            groups
+                .iter()
+                .filter(|g| g.as_deref().is_some_and(|g| g.contains("mon_groups")))
+                .count(),
             6
         );
     }

@@ -211,8 +211,8 @@ impl BenchSuiteCollect for BenchSuiteCollectZgcHeapStats {
         }
 
         let name = file.name();
-        if name != "gc.javalog"
-            && name != "jvm0.txt" // LEGACY: remove once all tests use split files
+        if name != "gc.javalog" && name != "jvm0.txt"
+        // LEGACY: remove once all tests use split files
         {
             return Ok(());
         }
@@ -314,12 +314,13 @@ mod tests {
             .map(|(i, _)| i)
             .collect();
         assert_eq!(capacity_rows.len(), 6);
-        assert_eq!(
-            rows.phases[capacity_rows[0]].as_deref(),
-            Some("mark_start")
-        );
+        assert_eq!(rows.phases[capacity_rows[0]].as_deref(), Some("mark_start"));
         assert_eq!(rows.phases[capacity_rows[5]].as_deref(), Some("low"));
-        assert!(capacity_rows.iter().all(|&i| rows.values_mb[i] == Some(2048)));
+        assert!(
+            capacity_rows
+                .iter()
+                .all(|&i| rows.values_mb[i] == Some(2048))
+        );
     }
 
     #[test]

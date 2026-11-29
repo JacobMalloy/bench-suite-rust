@@ -104,9 +104,12 @@ impl BenchSuiteCollect for BenchSuiteCollectHazelcastJet {
                     )
                     .context("Failed to parse latency line clock time")?;
                     clock_times.push(time);
-                    latency_ms
-                        .push(parse_comma_i64(cap.get(2).context("Missing latency")?.as_str())?);
-                    keys.push(parse_comma_u64(cap.get(3).context("Missing keys")?.as_str())?);
+                    latency_ms.push(parse_comma_i64(
+                        cap.get(2).context("Missing latency")?.as_str(),
+                    )?);
+                    keys.push(parse_comma_u64(
+                        cap.get(3).context("Missing keys")?.as_str(),
+                    )?);
                 }
 
                 self.latency_rows = Some((clock_times, latency_ms, keys));
@@ -192,8 +195,7 @@ mod tests {
 
     #[test]
     fn latency_regex_matches_sample_line() {
-        let sample =
-            "05:36:56.900 [ INFO] [c.h.j.i.c.W.loggerSink#0] time 1,816: latency 100 ms, cca. 80,000 keys";
+        let sample = "05:36:56.900 [ INFO] [c.h.j.i.c.W.loggerSink#0] time 1,816: latency 100 ms, cca. 80,000 keys";
         let cap = LATENCY_LINE_REGEX
             .captures(sample)
             .expect("line should match");
@@ -206,8 +208,7 @@ mod tests {
 
     #[test]
     fn latency_regex_matches_line_with_ansi_color_codes() {
-        let sample =
-            "05:36:56.900 [\u{1b}[32m INFO\u{1b}[0m] [\u{1b}[34mc.h.j.i.c.W.loggerSink#0\u{1b}[0m] time 1,816: latency 5 ms, cca. 10,000 keys";
+        let sample = "05:36:56.900 [\u{1b}[32m INFO\u{1b}[0m] [\u{1b}[34mc.h.j.i.c.W.loggerSink#0\u{1b}[0m] time 1,816: latency 5 ms, cca. 10,000 keys";
         let cap = LATENCY_LINE_REGEX
             .captures(sample)
             .expect("line should match");

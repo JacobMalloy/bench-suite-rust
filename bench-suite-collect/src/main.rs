@@ -839,7 +839,9 @@ fn shard_table(name: &str) -> Option<(&str, u64)> {
 fn drop_redundant_empty_shards(collection_path: &Path) -> Result<u64> {
     let mut tables: HashMap<String, Vec<(u64, PathBuf, bool)>> = HashMap::new();
     for entry in fs::read_dir(collection_path).context("Failed to list collection directory")? {
-        let path = entry.context("Failed to read collection directory entry")?.path();
+        let path = entry
+            .context("Failed to read collection directory entry")?
+            .path();
         let Some((table, index)) = path
             .file_name()
             .and_then(|n| n.to_str())
@@ -851,16 +853,16 @@ fn drop_redundant_empty_shards(collection_path: &Path) -> Result<u64> {
         let rows = ParquetReader::new(File::open(&path).context("Failed to open parquet file")?)
             .num_rows()
             .with_context(|| format!("Failed to read the row count of {}", path.display()))?;
-        tables.entry(table).or_default().push((index, path, rows == 0));
+        tables
+            .entry(table)
+            .or_default()
+            .push((index, path, rows == 0));
     }
 
     let mut deleted = 0;
     for mut shards in tables.into_values() {
         shards.sort_by_key(|(index, _, _)| *index);
-        let keep = shards
-            .iter()
-            .position(|(_, _, empty)| !empty)
-            .unwrap_or(0);
+        let keep = shards.iter().position(|(_, _, empty)| !empty).unwrap_or(0);
         for (i, (_, path, empty)) in shards.iter().enumerate() {
             if *empty && i != keep {
                 fs::remove_file(path)
@@ -1038,8 +1040,14 @@ mod tests {
 
     #[test]
     fn shard_names() {
-        assert_eq!(shard_table("zgc_phases_12.parquet"), Some(("zgc_phases", 12)));
-        assert_eq!(shard_table("pt_views_sample_0.parquet"), Some(("pt_views_sample", 0)));
+        assert_eq!(
+            shard_table("zgc_phases_12.parquet"),
+            Some(("zgc_phases", 12))
+        );
+        assert_eq!(
+            shard_table("pt_views_sample_0.parquet"),
+            Some(("pt_views_sample", 0))
+        );
         assert_eq!(shard_table("zgc_phases.parquet"), None);
         assert_eq!(shard_table(".bench_suite_marker.json"), None);
     }
@@ -1064,6 +1072,9 @@ mod tests {
             .map(|e| e.unwrap().file_name().into_string().unwrap())
             .collect();
         left.sort();
-        assert_eq!(left, ["a_1.parquet", "b_c_4.parquet", "d_0.parquet", "note.txt"]);
+        assert_eq!(
+            left,
+            ["a_1.parquet", "b_c_4.parquet", "d_0.parquet", "note.txt"]
+        );
     }
 }

@@ -232,9 +232,11 @@ impl Tables {
 
             let mut page = start;
             // npages is a multiple of 64, so ranges start on a byte boundary.
-            for (&b0, &b1) in view0[bit / 8..].iter().zip(&view1[bit / 8..]).take(
-                usize::try_from(npages / 8).context("Range too large")?,
-            ) {
+            for (&b0, &b1) in view0[bit / 8..]
+                .iter()
+                .zip(&view1[bit / 8..])
+                .take(usize::try_from(npages / 8).context("Range too large")?)
+            {
                 let mut either = b0 | b1;
                 while either != 0 {
                     let i = either.trailing_zeros();
@@ -351,9 +353,9 @@ impl BenchSuiteCollect for BenchSuiteCollectPtViews {
         Ok(vec![
             (
                 Intern::from_static("pt_views_sample"),
-                samples.lazy().with_column(
-                    col("time").cast(DataType::Datetime(TimeUnit::Nanoseconds, None)),
-                ),
+                samples
+                    .lazy()
+                    .with_column(col("time").cast(DataType::Datetime(TimeUnit::Nanoseconds, None))),
             ),
             (Intern::from_static("pt_views_page"), pages.lazy()),
             (Intern::from_static("pt_views_range"), ranges.lazy()),
@@ -391,7 +393,12 @@ mod tests {
         assert_eq!(s.gc_id, [Some(12)]);
         assert_eq!(s.event, ["Young"]);
         assert_eq!(
-            (s.pages[0], s.view0_pages[0], s.view1_pages[0], s.both_pages[0]),
+            (
+                s.pages[0],
+                s.view0_pages[0],
+                s.view1_pages[0],
+                s.both_pages[0]
+            ),
             (64, 1, 9, 1)
         );
         // 09:38:01.729 at -0500 is 14:38:01.729 UTC
@@ -405,7 +412,10 @@ mod tests {
         let p = &c.tables.pages;
         let expect: Vec<u64> = (0..9).map(|i| 0xfa00_0000 + i * 4096).collect();
         assert_eq!(p.page, expect);
-        assert_eq!(p.view0, [true, false, false, false, false, false, false, false, false]);
+        assert_eq!(
+            p.view0,
+            [true, false, false, false, false, false, false, false, false]
+        );
         assert!(p.view1.iter().all(|&b| b));
         assert_eq!(c.tables.ranges.start, [0xfa00_0000]);
     }
@@ -419,7 +429,9 @@ mod tests {
         let v0 = BASE64.encode(b);
         let v1 = BASE64.encode([0u8; 16]);
         let line = |gc: &str, ev: &str| {
-            format!("2026-11-03T09:38:01.729-0500,{gc},{ev},0x40000000+64;0x80000000+64,{v0},{v1}\n")
+            format!(
+                "2026-11-03T09:38:01.729-0500,{gc},{ev},0x40000000+64;0x80000000+64,{v0},{v1}\n"
+            )
         };
         let a = format!("{HEADER}{}{}", line("3", "Minor"), line("", "Exit"));
         let b = format!("{HEADER}{}", line("1", "Major"));
@@ -475,10 +487,15 @@ mod tests {
                 ),
             )
             .unwrap_err();
-        assert!(format!("{err:#}").contains("8 bytes for 128 pages"), "{err:#}");
+        assert!(
+            format!("{err:#}").contains("8 bytes for 128 pages"),
+            "{err:#}"
+        );
         assert!(format!("{err:#}").contains("Line 3"), "{err:#}");
         let t = &c.tables;
-        assert!(t.samples.sample.is_empty() && t.pages.sample.is_empty() && t.ranges.sample.is_empty());
+        assert!(
+            t.samples.sample.is_empty() && t.pages.sample.is_empty() && t.ranges.sample.is_empty()
+        );
     }
 
     #[test]

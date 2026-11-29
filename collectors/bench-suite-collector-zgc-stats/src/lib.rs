@@ -44,8 +44,8 @@ impl BenchSuiteCollect for BenchSuiteCollectZgcStats {
         }
 
         let name = file.name();
-        if name != "gc.javalog"
-            && name != "jvm0.txt" // LEGACY: remove once all tests use split files
+        if name != "gc.javalog" && name != "jvm0.txt"
+        // LEGACY: remove once all tests use split files
         {
             return Ok(());
         }
